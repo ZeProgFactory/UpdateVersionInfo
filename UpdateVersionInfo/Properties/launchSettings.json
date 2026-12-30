@@ -1,6 +1,6 @@
 {
   "profiles": {
-    "UpdateVersionInfoMaui": {
+    "UpdateVersionInfo": {
       "commandName": "Project",
       "commandLineArgs": "\"D:\\GitWare\\Apps\\ZeCalculator\\ZeCalculator.Maui9\\LastUpdate.Win.script\"",
       "workingDirectory": "D:\\GitWare\\Apps\\ZeCalculator\\ZeCalculator.Maui9",

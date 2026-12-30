@@ -46,7 +46,7 @@ public class FileProcessor_VersionInfo : IFileProcessor
 
    public string Update(string filePath, Version newVersion)
    {
-      var file = GetStringRessource("UpdateVersionInfoMaui.Template.VersionInfo.txt");
+      var file = GetStringRessource("UpdateVersionInfo.Template.VersionInfo.txt");
 
       file = file.Replace("#UpdateVersion#", MainViewModel.Current.UpdateVersionInfoVersion);
       file = file.Replace("#Version#", newVersion.ToString());

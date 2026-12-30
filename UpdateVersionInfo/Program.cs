@@ -1,304 +1,270 @@
-﻿using System;
-using System.Diagnostics;
-using System.Linq;
-using UpdateVersionInfo.Core;
+﻿using System.Diagnostics;
+using System.Reflection;
+using System.Reflection.Metadata;
 
-namespace UpdateVersionInfo
+namespace UpdateVersionInfo;
+
+internal class Program
 {
-   // https://github.com/soltechinc/soltechxf/
-   // http://stackoverflow.com/questions/27058172/xamarin-mobile-app-version-number-scheme-across-3-platforms
-
-   internal class Program
+   static void Main(string[] args)
    {
-      static CommandLineArguments commandLine = null;
+      MainViewModel.Current.Config.ShowHelp = args.Where(x => x.Trim().ToLower() == "-?").Count() == 1;
 
-      static void Main(string[] args)
+      if (args.Length == 0 || MainViewModel.Current.Config.ShowHelp)
       {
-         MainViewModel.Current.Debug = args.Where(x => x.Trim().ToLower() == "-debug").Count() == 1;
+         ShowHeader();
+         ShowHelp();
 
-         if (Debugger.IsAttached)
+         return;
+      }
+
+      // - - - check args - - - 
+
+      bool IsParam(string param)
+      {
+         var propertiesWithAttribute = typeof(Params).GetProperties().Where(prop => Attribute.IsDefined(prop, typeof(ParamAttributes.HelpAttribute)));
+
+         foreach (var prop in propertiesWithAttribute)
          {
-            MainViewModel.Current.WorkDir = System.IO.Directory.GetCurrentDirectory();
+            var attribute = prop.GetCustomAttribute<ParamAttributes.HelpAttribute>();
+
+            if (attribute?.Param == param)
+            {
+               return true;
+            }
          }
-         else
+
+         return false;
+      }
+
+      foreach (var arg in args)
+      {
+         if (!IsParam(arg))
          {
-            MainViewModel.Current.WorkDir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly().Location);
-         };
+            ShowHeader();
 
-         // - - -  - - - 
+            Console.WriteLine($"Error: Unknown parameter '{arg}'.");
+            Console.WriteLine();
 
-         commandLine = new CommandLineArguments(args);
+            ShowHelp();
 
-         if (!MainViewModel.Current.Silent || MainViewModel.Current.ShowHelp || MainViewModel.Current.Debug)
+            return;
+         }
+      }
+
+      // - - - retrieve args - - - 
+
+      MainViewModel.Current.Config.Debug = args.Where(x => x.Trim().ToLower() == "-debug").Count() == 1;
+      MainViewModel.Current.Config.Simulation = args.Where(x => x.Trim().ToLower() == "-sim").Count() == 1;
+      MainViewModel.Current.Config.ScanAndDisplay = args.Where(x => x.Trim().ToLower() == "-i").Count() == 1;
+      MainViewModel.Current.Config.SubFolders = args.Where(x => x.Trim().ToLower() == "-s").Count() == 1;
+      MainViewModel.Current.Config.UseIVersionInfo = args.Where(x => x.Trim().ToLower() == "-ui").Count() == 1;
+      MainViewModel.Current.Config.BuildTimeStampOnly = args.Where(x => x.Trim().ToLower() == "-tso").Count() == 1;
+      MainViewModel.Current.Config.GenerateVersionInfo = args.Where(x => x.Trim().ToLower() == "-gvi").Count() == 1;
+      MainViewModel.Current.Config.NewRelease = args.Where(x => x.Trim().ToLower() == "-nr").Count() == 1;
+
+      // - - -  - - - 
+
+      if (Debugger.IsAttached)
+      {
+         MainViewModel.Current.WorkDir = System.IO.Directory.GetCurrentDirectory();
+
+         //MainViewModel.Current.WorkDir = @"D:\GitWare\Apps\ZeScanner\ZeScanner.Maui9";
+         //MainViewModel.Current.WorkDir = @"D:\GitWare\Apps\UpdateVersionInfo\UpdateVersionInfo";
+         //MainViewModel.Current.WorkDir = @"D:\GitWare\Nugets\LastWords";
+         //MainViewModel.Current.WorkDir = @"D:\GitWare\Nugets\ZPF_Maui_Tools\ZPF_Maui_Tools";
+         MainViewModel.Current.WorkDir = @"D:\GitWare\MadSoft\Sika\";
+      }
+      else
+      {
+         //MainViewModel.Current.WorkDir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly().Location);
+         MainViewModel.Current.WorkDir = System.IO.Directory.GetCurrentDirectory();
+      }
+
+      // - - - scan folder(s) - - - 
+
+      // Enumerate all files in the directory ( and subdirectories )
+      if (MainViewModel.Current.Config.Debug) Console.WriteLine($"WorkDir {MainViewModel.Current.WorkDir}");
+
+      var files = Directory.EnumerateFiles(MainViewModel.Current.WorkDir, "*", (MainViewModel.Current.Config.SubFolders ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly));
+      MainViewModel.Current.GetWorkFiles(files);
+
+      // - - - search & read ReleaseVersion.cs - - - 
+
+      MainViewModel.Current.Config.HasVersionInfo = MainViewModel.Current.Files.Where(x => x.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo)).Count() == 1;
+
+      if (MainViewModel.Current.Config.HasVersionInfo)
+      {
+         var x = MainViewModel.Current.Files.First(file => file.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo));
+
+         MainViewModel.Current.PrevVersion = x.FileProcessor.GetVersion(x.FilePath);
+      }
+      else
+      {
+         // oups ...
+
+         if (MainViewModel.Current.Files.Where(x => x.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo)).Count() > 1)
          {
-            Console.WriteLine("");
-            Console.WriteLine($"UpdateVersionInfo - V{MainViewModel.Current.UpdateVersionInfoVersion}");
-            Console.WriteLine("");
-         };
+            ShowHeader();
+            Console.WriteLine("Error: Found more than 1 'VersionInfo.cs'.");
 
-         if (MainViewModel.Current.Debug)
-         {
-            string cmd = $"{MainViewModel.Current.WorkDir} ";
-
-            foreach (var c in args)
+            if (MainViewModel.Current.Config.Debug)
             {
-               cmd += $"[{c}] ";
-            };
+               Console.WriteLine();
 
-            Console.WriteLine(cmd);
-            Console.WriteLine("");
-         };
-
-         if (ValidateCommandLine(commandLine))
-         {
-            if (MainViewModel.Current.Info)
-            {
-               string formatStr = (MainViewModel.Current.Verbose
-                  ? "{0,6} {1,-10} - {2}"
-                  : "{0,6} {1,-10}");
-
-               foreach (var f in MainViewModel.Current.Files)
+               foreach (var file in MainViewModel.Current.Files)
                {
-                  if (System.IO.File.Exists(f.Target))
-                  {
-                     if (MainViewModel.Current.Debug) Console.WriteLine($"File (2) #{MainViewModel.Current.Files.Count} [{f.Target}]");
+                  Console.WriteLine(file.FilePath);
+               }
+            }
 
-                     switch (f.Name)
-                     {
-                        case "vi":
-                           _VI_Helper.GetVersion(f.Target);
+            Environment.Exit(0);
+         }
+      }
 
-                           if (!MainViewModel.Current.Silent)
-                           {
-                              Console.WriteLine(formatStr, "", _VI_Helper.LastMessage, f.Target);
-                           };
-                           break;
+      // - - -  - - - 
 
-                        case "UWP":
-                           UWPHelper.GetVersion(f.Target);
+      if (MainViewModel.Current.Config.GenerateVersionInfo)
+      {
+         var x = new FileProcessor_VersionInfo();
 
-                           if (!MainViewModel.Current.Silent)
-                           {
-                              Console.WriteLine(formatStr, "UWP", UWPHelper.LastMessage, f.Target);
-                           };
-                           break;
+         var filePath = Path.Combine(MainViewModel.Current.WorkDir, "VersionInfo.cs");
+         MainViewModel.Current.BuildTimeStamp = DateTime.Now;
 
-                        case "Droid":
-                           DroidHelper.GetVersion(f.Target);
+         x.Update(filePath, new Version());
 
-                           if (!MainViewModel.Current.Silent)
-                           {
-                              Console.WriteLine(formatStr, "Droid", DroidHelper.LastMessage, f.Target);
-                           };
-                           break;
+         ShowHeader();
+         Console.WriteLine($" {filePath}  generated.");
 
-                        case "WPF":
-                           break;
+         Environment.Exit(0);
+      }
 
-                        case "iOS":
-                           iOSHelper.GetVersion(f.Target);
+      // - - -  - - - 
 
-                           if (!MainViewModel.Current.Silent)
-                           {
-                              Console.WriteLine(formatStr, "iOS", iOSHelper.LastMessage, f.Target);
-                           };
-                           break;
+      if (MainViewModel.Current.Files.Count() == 0)
+      {
+         ShowHeader();
+         Console.WriteLine("No files found to update.");
 
-                        case "MacOS":
-                           iOSHelper.GetVersion(f.Target);
+         Environment.Exit(1);
+      }
 
-                           if (!MainViewModel.Current.Silent)
-                           {
-                              Console.WriteLine(formatStr, "MacOS", iOSHelper.LastMessage, f.Target);
-                           };
-                           break;
+      // - - -  - - - 
 
-                        case "Nuget":
-                           NugetHelper.GetVersion(f.Target);
+      ShowHeader();
+      Console.WriteLine(MainViewModel.Current.WorkDir + @"\");
+      Console.WriteLine();
 
-                           if (!MainViewModel.Current.Silent)
-                           {
-                              Console.WriteLine(formatStr, "Nuget", NugetHelper.LastMessage, f.Target);
-                           };
-                           break;
+      MainViewModel.Current.NewVersion = new Version(MainViewModel.Current.PrevVersion.ToString());
+      if (!MainViewModel.Current.Config.BuildTimeStampOnly)
+      {
+         MainViewModel.Current.IncNewVersion();
+      }
 
-                        case "Setup":
-                           DeployProjectHelper.GetVersion(f.Target);
+      Environment.SetEnvironmentVariable("PrevVersion", MainViewModel.Current.PrevVersion.ToString());
+      Environment.SetEnvironmentVariable("NewVersion", MainViewModel.Current.NewVersion.ToString());
 
-                           if (!MainViewModel.Current.Silent)
-                           {
-                              Console.WriteLine(formatStr, "Setup", DeployProjectHelper.LastMessage, f.Target);
-                           };
-                           break;
-                     };
+      MainViewModel.Current.BuildTimeStamp = DateTime.Now;
+      Environment.SetEnvironmentVariable("BuildDateTime", MainViewModel.Current.BuildTimeStamp.ToString("yyMMdd HHmm"));
+      Environment.SetEnvironmentVariable("BuildDate", MainViewModel.Current.BuildTimeStamp.ToString("yyMMdd"));
 
-                  };
-               };
+      // - - - shorten filepaths - - - 
+
+      foreach (var file in MainViewModel.Current.Files)
+      {
+         file.ShortenedFilePath = file.FilePath.Replace(MainViewModel.Current.WorkDir, "").Substring(1);
+      }
+
+      var MaxLength = MainViewModel.Current.Files.Max(x => x.ShortenedFilePath.Length);
+
+      // - - - do it - - - 
+
+      foreach (var file in MainViewModel.Current.Files)
+      {
+         var OldVersion = file.FileProcessor.GetVersion(file.FilePath);
+
+         if (!MainViewModel.Current.Config.HasVersionInfo)
+         {
+            MainViewModel.Current.NewVersion = new Version(OldVersion.ToString());
+
+            if (!MainViewModel.Current.Config.BuildTimeStampOnly)
+            {
+               MainViewModel.Current.IncNewVersion();
+            }
+         }
+
+         var LastMessage = "ok";
+
+         if (!MainViewModel.Current.Config.Simulation)
+         {
+            LastMessage = file.FileProcessor.Update(file.FilePath, MainViewModel.Current.NewVersion);
+         }
+
+         if (LastMessage.ToLower() == "ok")
+         {
+            if (MainViewModel.Current.Config.DisplayFilePath)
+            {
+               Console.WriteLine($"{file.ShortenedFilePath.PadRight(MaxLength)}  {file.FileProcessor.Name}  {OldVersion} --> {MainViewModel.Current.NewVersion}");
             }
             else
             {
-               string formatStr = (MainViewModel.Current.Verbose
-                  ? "{0,6} {1,-24} - {2}"
-                  : "{0,6} {1,-24}");
-
-
-               try
-               {
-                  Version version = new Version(
-                      MainViewModel.Current.Major,
-                      MainViewModel.Current.Minor,
-                      MainViewModel.Current.Build.Value,
-                      MainViewModel.Current.Revision.HasValue ? MainViewModel.Current.Revision.Value : 0);
-
-                  foreach (var f in MainViewModel.Current.Files)
-                  {
-                     if (System.IO.File.Exists(f.Target))
-                     {
-                        if (MainViewModel.Current.Debug) Console.WriteLine($"File (1) #{MainViewModel.Current.Files.Count} [{f.Target}]");
-
-                        switch (f.Name)
-                        {
-                           case "vi":
-                              version = _VI_Helper.Update(f.Target);
-                              if (!MainViewModel.Current.Silent)
-                              {
-                                 Console.WriteLine(formatStr, "", _VI_Helper.LastMessage, f.Target);
-                              };
-                              break;
-
-                           case "UWP":
-                              UWPHelper.Update(f.Target, version);
-                              if (!MainViewModel.Current.Silent)
-                              {
-                                 Console.WriteLine(formatStr, "UWP", UWPHelper.LastMessage, f.Target);
-                              };
-                              break;
-
-                           case "Droid":
-                              DroidHelper.Update(f.Target, version);
-
-                              if (!MainViewModel.Current.Silent)
-                              {
-                                 Console.WriteLine(formatStr, "Droid", DroidHelper.LastMessage, f.Target);
-                              };
-                              break;
-
-                           case "WPF":
-                              break;
-
-                           case "iOS":
-                              iOSHelper.Update(f.Target, version);
-
-                              if (!MainViewModel.Current.Silent)
-                              {
-                                 Console.WriteLine(formatStr, "iOS", iOSHelper.LastMessage, f.Target);
-                              };
-                              break;
-
-                           case "MacOS":
-                              iOSHelper.Update(f.Target, version);
-
-                              if (!MainViewModel.Current.Silent)
-                              {
-                                 Console.WriteLine(formatStr, "MacOS", iOSHelper.LastMessage, f.Target);
-                              };
-                              break;
-
-                           case "Nuget":
-                              NugetHelper.Update(f.Target, version);
-
-                              if (!MainViewModel.Current.Silent)
-                              {
-                                 Console.WriteLine(formatStr, "Nuget", NugetHelper.LastMessage, f.Target);
-                              };
-                              break;
-
-                           case "Setup":
-                              DeployProjectHelper.Update(f.Target, version);
-
-                              if (!MainViewModel.Current.Silent)
-                              {
-                                 Console.WriteLine(formatStr, "Setup", DeployProjectHelper.LastMessage, f.Target);
-                              };
-                              break;
-                        };
-
-                     };
-                  };
-
-               }
-               catch (Exception e)
-               {
-                  WriteHelp(commandLine, "An unexpected error was encountered:" + e.Message);
-               }
-            };
-
-         };
-
-         if (Debugger.IsAttached)
-         {
-            Console.Read();
-         };
+               Console.WriteLine($"{file.FileProcessor.Name}  {OldVersion} --> {MainViewModel.Current.NewVersion}");
+            }
+         }
       }
 
-      private static bool ValidateCommandLine(CommandLineArguments commandLine)
-      {
-         if (MainViewModel.Current.ShowHelp)
-         {
-            WriteHelp(commandLine);
-            return true;
-         }
-
-         var errors = new System.Text.StringBuilder();
-         if (MainViewModel.Current.Major < 0)
-         {
-            errors.AppendLine("You must supply a positive major version number.");
-         }
-
-         if (MainViewModel.Current.Minor < 0)
-         {
-            errors.AppendLine("You must supply a positive minor version number.");
-         }
-
-         if (!MainViewModel.Current.Build.HasValue && !MainViewModel.Current.Info)
-         {
-            errors.AppendLine("You must supply a numeric build number.");
-         }
-
-         if (!MainViewModel.Current.ScanFiles)
-         {
-            if (!String.IsNullOrEmpty(MainViewModel.Current.VersionCsPath) && !UWPHelper.IsValid(MainViewModel.Current.VersionCsPath))
-            {
-               errors.AppendLine("You must supply valid path to a writable C# file containing assembly version information.");
-            };
-
-            if (!String.IsNullOrEmpty(MainViewModel.Current.AndroidManifestPath) && !DroidHelper.IsValid(MainViewModel.Current.AndroidManifestPath))
-            {
-               errors.AppendLine("You must supply valid path to a writable android manifest file.");
-            };
-
-            if (!String.IsNullOrEmpty(MainViewModel.Current.TouchPListPath) && !iOSHelper.IsValid(MainViewModel.Current.TouchPListPath))
-            {
-               errors.AppendLine("You must supply valid path to a writable plist file containing version information.");
-            };
-         };
-
-         if (errors.Length > 0)
-         {
-            WriteHelp(commandLine, "Invalid command line:\n" + errors.ToString());
-         }
-
-         return errors.Length == 0;
-      }
-
-      private static void WriteHelp(CommandLineArguments commandLine, String message = null)
-      {
-         if (!String.IsNullOrEmpty(message))
-         {
-            Console.WriteLine(message);
-         }
-
-         commandLine.WriteHelp(Console.Out);
-      }
+      // - - -  - - - 
    }
+
+   // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
+
+   /*
+  -?                         Shows help/usage information.
+  -s                         silent/verbus
+  -i                         Displays current version info
+  -v, --major=VALUE          auto | A numeric major version number greater
+                             than zero.
+  -m, --minor=VALUE          A numeric minor number greater than zero.
+  -b, --build=VALUE          A numeric build number greater than zero.
+  -r, --revision=VALUE       A numeric revision number greater than zero.
+      --vi=VALUE             The path to a 'ReleaseVersion.cs' file to update
+                             with version information.
+  -p, --path=VALUE           scan | The path to a C# file to update with
+                             version information.
+  -a, --androidManifest=VALUE
+                             The path to an android manifest file to update
+                             with version information.
+  -t, --touchPlist=VALUE     The path to an iOS plist file to update with
+                             version information.
+  -n, --nuspec=VALUE         The path to an nuspec file to update with
+                             version information.
+ */
+
+   private static void ShowHelp()
+   {
+      var propertiesWithAttribute = typeof(Params).GetProperties().Where(prop => Attribute.IsDefined(prop, typeof(ParamAttributes.HelpAttribute)));
+
+      foreach (var prop in propertiesWithAttribute)
+      {
+         var attribute = prop.GetCustomAttribute<ParamAttributes.HelpAttribute>();
+
+         if (attribute?.IsVisisible == true)
+         {
+            Console.WriteLine($"   {attribute.Param,-8} {attribute.HelpText}");
+         }
+      }
+
+      Console.WriteLine("");
+   }
+
+   // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
+
+   private static void ShowHeader()
+   {
+      Console.WriteLine("");
+      Console.WriteLine($"UpdateVersionInfo - V{MainViewModel.Current.UpdateVersionInfoVersion}");
+      Console.WriteLine("");
+   }
+
+   // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
 }
