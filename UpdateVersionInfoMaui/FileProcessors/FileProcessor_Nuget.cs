@@ -51,7 +51,7 @@ public class FileProcessor_Nuget : IFileProcessor
    {
       XDocument doc = XDocument.Load(filePath);
 
-      if (((System.Xml.Linq.XElement)doc.FirstNode).Name.LocalName == "Project")
+      if (doc.Root?.Name.LocalName == "Project")
       {
          {
             var n = doc.XPathSelectElement("Project/PropertyGroup/AssemblyVersion");
@@ -88,7 +88,7 @@ public class FileProcessor_Nuget : IFileProcessor
    {
       XDocument doc = XDocument.Load(filePath);
 
-      if (((System.Xml.Linq.XElement)doc.FirstNode).Name.LocalName == "Project")
+      if (doc.Root?.Name.LocalName == "Project")
       {
          var rootElement = doc.XPathSelectElement("Project/PropertyGroup");
 

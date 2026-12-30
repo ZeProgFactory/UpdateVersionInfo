@@ -11,7 +11,7 @@ public class MainViewModel
    // - - -  - - - 
 
    #region Singleton 
-   static MainViewModel _Current = null;
+   static MainViewModel? _Current;
 
    public static MainViewModel Current
    {

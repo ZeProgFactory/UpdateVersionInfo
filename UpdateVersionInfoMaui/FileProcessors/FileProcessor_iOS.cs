@@ -62,10 +62,8 @@ public class FileProcessor_iOS : IFileProcessor
 
    public Version GetVersion(string filePath)
    {
-      var version = "";
-
       XDocument doc = XDocument.Load(filePath);
-      if (doc.DocumentType.Name == "plist")
+      if (doc.DocumentType?.Name == "plist")
       {
          if (doc.ToString().Contains("<string>FMWK</string>"))
          {
@@ -82,40 +80,33 @@ public class FileProcessor_iOS : IFileProcessor
             <string>1.0.1</string>
              */
 
-            if (doc.ToString().Contains("<key>CFBundleVersion</key>"))
+            var versionString = GetPlistString(doc, "CFBundleVersion")
+               ?? GetPlistString(doc, "CFBundleShortVersionString");
+
+            if (versionString != null)
             {
-               var lines = doc.ToString().Split(new string[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).ToList();
-               var l = lines.Where(x => x.Contains("<key>CFBundleVersion</key>")).FirstOrDefault();
-               var ind = lines.IndexOf(l);
-               version = lines[ind + 1].Replace(" ", "").Replace("/", "").Replace("<string>", "");
-
-               return new Version(version);
-            };
-
-            if (doc.ToString().Contains("<key>CFBundleShortVersionString</key>"))
-            {
-               var lines = doc.ToString().Split(new string[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).ToList();
-               var l = lines.Where(x => x.Contains("<key>CFBundleShortVersionString</key>")).FirstOrDefault();
-               var ind = lines.IndexOf(l);
-               version = lines[ind + 1].Replace(" ", "").Replace("/", "").Replace("<string>", "");
-
-               return new Version(version);
-            };
+               return new Version(versionString);
+            }
          }
       }
 
-      return new Version();
-   }
+            return new Version();
+         }
 
-   // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
+         private static string? GetPlistString(XDocument doc, string key)
+         {
+            return doc.XPathSelectElement($"plist/dict/key[.='{key}']/following-sibling::*[1]")?.Value;
+         }
 
-   public string Update(string filePath, Version newVersion)
-   {
-      try
+         // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
+
+      public string Update(string filePath, Version newVersion)
+      {
+         try
       {
          XDocument doc = XDocument.Load(filePath);
 
-         if (doc.DocumentType.Name == "plist")
+         if (doc.DocumentType?.Name == "plist")
          {
             if (doc.ToString().Contains("<string>FMWK</string>"))
             {

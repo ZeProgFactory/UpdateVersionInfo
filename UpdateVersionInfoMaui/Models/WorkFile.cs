@@ -8,9 +8,9 @@ namespace UpdateVersionInfo;
 
 public class WorkFile
 {
-   public string FilePath { get; set; }
-   public string ShortenedFilePath { get; set; }
-   public IFileProcessor FileProcessor { get; set; }
+   public required string FilePath { get; set; }
+   public string ShortenedFilePath { get; set; } = string.Empty;
+   public required IFileProcessor FileProcessor { get; set; }
 
    // - - -  - - - 
 

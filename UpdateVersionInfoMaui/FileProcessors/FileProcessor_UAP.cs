@@ -50,10 +50,12 @@ public class FileProcessor_UAP : IFileProcessor
       try
       {
          XDocument doc = XDocument.Load(filePath);
-         var rootElement = doc.Root as XElement;
-         if (rootElement != null && rootElement.Name.LocalName == "Package")
+         var rootElement = doc.Root;
+         var identity = rootElement?.Elements().FirstOrDefault(element => element.Name.LocalName == "Identity");
+         var versionAttribute = identity?.Attribute("Version");
+         if (rootElement?.Name.LocalName == "Package" && versionAttribute != null)
          {
-            var v = new System.Version( (rootElement.FirstNode as XElement).Attribute("Version").Value );
+            var v = new System.Version(versionAttribute.Value);
             version = $"{v.Major}.{v.Minor}.{v.Build}";
          };
       }
@@ -73,11 +75,16 @@ public class FileProcessor_UAP : IFileProcessor
    public string Update(string filePath, Version newVersion)
    {
       XDocument doc = XDocument.Load(filePath);
-      var rootElement = doc.Root as XElement;
+      var rootElement = doc.Root;
+      var identity = rootElement?.Elements().FirstOrDefault(element => element.Name.LocalName == "Identity");
+      var versionAttribute = identity?.Attribute("Version");
 
-      if (rootElement != null && rootElement.Name.LocalName == "Package")
+      if (rootElement?.Name.LocalName == "Package")
       {
-         string v1 = (rootElement.FirstNode as XElement).Attribute("Version").Value.ToString();
+         if (versionAttribute == null)
+         {
+            return "The package manifest Identity element has no Version attribute.";
+         }
 
          //if (MainViewModel.Current.AutoVersion)
          //{
@@ -91,16 +98,16 @@ public class FileProcessor_UAP : IFileProcessor
          //   var v = new Version(v2);
          //   v2 = $"{v.Major}.{v.Minor}.{v.Build}.0";
 
-         //   (rootElement.FirstNode as XElement).Attribute("Version").Value = v2;
-         //   doc.Save(filePath);
+            //   (rootElement.FirstNode as XElement).Attribute("Version").Value = v2;
+            //   doc.Save(filePath);
 
-         //   LastMessage = $"{v1} --> {v2}";
-         //}
-         //else
+            //   LastMessage = $"{v1} --> {v2}";
+            //}
+            //else
          {
             string v2 = $"{newVersion.Major}.{newVersion.Minor}.{newVersion.Build}.0";
 
-            (rootElement.FirstNode as XElement).Attribute("Version").Value = v2;
+            versionAttribute.Value = v2;
             doc.Save(filePath);
          };
       };

@@ -13,7 +13,7 @@ namespace ZPF
    {
       // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  -
 
-      static VersionInfo _Current = null;
+      static VersionInfo? _Current = null;
 
       public static VersionInfo Current
       {

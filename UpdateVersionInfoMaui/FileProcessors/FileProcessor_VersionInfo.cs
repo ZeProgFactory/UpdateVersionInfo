@@ -79,8 +79,10 @@ public class FileProcessor_VersionInfo : IFileProcessor
    string GetStringRessource(string resourceName)
    {
       var assembly = Assembly.GetExecutingAssembly();
+      var stream = assembly.GetManifestResourceStream(resourceName)
+         ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' was not found.");
 
-      using (Stream stream = assembly.GetManifestResourceStream(resourceName))
+      using (stream)
       using (StreamReader reader = new StreamReader(stream))
       {
          string result = reader.ReadToEnd();

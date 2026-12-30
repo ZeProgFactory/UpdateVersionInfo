@@ -55,7 +55,7 @@ public class FileProcessor_Droid : IFileProcessor
          XName versionNameAttributeName = XName.Get("versionName", androidNS);
          XDocument doc = XDocument.Load(filePath);
 
-         var x = doc.Root.Attribute(versionNameAttributeName);
+         var x = doc.Root?.Attribute(versionNameAttributeName);
 
          if (x == null)
          {
@@ -88,6 +88,7 @@ public class FileProcessor_Droid : IFileProcessor
          XName versionCodeAttributeName = XName.Get("versionCode", androidNS);
          XName versionNameAttributeName = XName.Get("versionName", androidNS);
          XDocument doc = XDocument.Load(filePath);
+         var rootElement = doc.Root ?? throw new InvalidDataException("The Android manifest has no root element.");
 
          //if (MainViewModel.Current.AutoVersion)
          //{
@@ -112,8 +113,8 @@ public class FileProcessor_Droid : IFileProcessor
          //}
          //else
          {
-            doc.Root.SetAttributeValue(versionCodeAttributeName, newVersion.Build);
-            doc.Root.SetAttributeValue(versionNameAttributeName, newVersion.ToString());
+            rootElement.SetAttributeValue(versionCodeAttributeName, newVersion.Build);
+            rootElement.SetAttributeValue(versionNameAttributeName, newVersion.ToString());
          };
 
          doc.Save(filePath);

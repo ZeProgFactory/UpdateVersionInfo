@@ -26,9 +26,9 @@ internal class Program
 
          foreach (var prop in propertiesWithAttribute)
          {
-            UpdateVersionInfo.ParamAttributes.HelpAttribute attribute = (UpdateVersionInfo.ParamAttributes.HelpAttribute)prop.GetCustomAttribute(typeof(ParamAttributes.HelpAttribute));
+            var attribute = prop.GetCustomAttribute<ParamAttributes.HelpAttribute>();
 
-            if (attribute.Param == param)
+            if (attribute?.Param == param)
             {
                return true;
             }
@@ -95,7 +95,7 @@ internal class Program
 
       if (MainViewModel.Current.Config.HasVersionInfo)
       {
-         var x = (MainViewModel.Current.Files.Where(x => x.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo)).FirstOrDefault());
+         var x = MainViewModel.Current.Files.First(file => file.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo));
 
          MainViewModel.Current.PrevVersion = x.FileProcessor.GetVersion(x.FilePath);
       }
@@ -246,9 +246,9 @@ internal class Program
 
       foreach (var prop in propertiesWithAttribute)
       {
-         UpdateVersionInfo.ParamAttributes.HelpAttribute attribute = (UpdateVersionInfo.ParamAttributes.HelpAttribute)prop.GetCustomAttribute(typeof(ParamAttributes.HelpAttribute));
+         var attribute = prop.GetCustomAttribute<ParamAttributes.HelpAttribute>();
 
-         if (attribute.IsVisisible)
+         if (attribute?.IsVisisible == true)
          {
             Console.WriteLine($"   {attribute.Param,-8} {attribute.HelpText}");
          }

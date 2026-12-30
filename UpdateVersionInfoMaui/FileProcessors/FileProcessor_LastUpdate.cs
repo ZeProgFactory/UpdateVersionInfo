@@ -39,15 +39,13 @@ public class FileProcessor_LastUpdate : IFileProcessor
          // LastError = "Invalid release details format.";
          return new Version();
       }
-      else
-      {
-         return rd.ReleaseVersion.Version;
-      }
+       else
+       {
+          return rd.ReleaseVersion.Version;
+       }
+    }
 
-      return new Version();
-   }
-
-   public string Update(string filePath, Version newVersion)
+    public string Update(string filePath, Version newVersion)
    {
       string st = System.IO.File.ReadAllText(filePath);
 
