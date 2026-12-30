@@ -1,21 +1,34 @@
 ﻿using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Text.Json;
 
 namespace UpdateVersionInfo;
 
 internal class Program
 {
-   static void Main(string[] args)
+   private sealed record FileChange(string File, string Processor, string PreviousVersion, string NewVersion, string Status, string? Error = null);
+   private sealed record CommandResult(bool Success, string Message, IReadOnlyList<FileChange> Files);
+   private sealed record PlannedChange(WorkFile WorkFile, Version PreviousVersion, Version NewVersion, byte[] OriginalContents);
+
+   static int Main(string[] args)
    {
-      MainViewModel.Current.Config.ShowHelp = args.Where(x => x.Trim().ToLower() == "-?").Count() == 1;
+      MainViewModel.Current.Config.JsonOutput = args.Any(x => x.Equals("--json", StringComparison.OrdinalIgnoreCase));
+      args = args.Where(x => !x.Equals("--json", StringComparison.OrdinalIgnoreCase))
+         .Select(x => x.Equals("--dry-run", StringComparison.OrdinalIgnoreCase) ? "-sim" : x)
+         .ToArray();
+      MainViewModel.Current.Config.ShowHelp = args.Any(x => x.Trim().Equals("-?", StringComparison.OrdinalIgnoreCase));
 
       if (args.Length == 0 || MainViewModel.Current.Config.ShowHelp)
       {
+         if (MainViewModel.Current.Config.JsonOutput)
+         {
+            return WriteResult(true, "Help requested. Run without --json to display usage.", Array.Empty<FileChange>(), 0);
+         }
+
          ShowHeader();
          ShowHelp();
-
-         return;
+         return 0;
       }
 
       // - - - check args - - - 
@@ -41,14 +54,7 @@ internal class Program
       {
          if (!IsParam(arg))
          {
-            ShowHeader();
-
-            Console.WriteLine($"Error: Unknown parameter '{arg}'.");
-            Console.WriteLine();
-
-            ShowHelp();
-
-            return;
+            return WriteResult(false, $"Unknown parameter '{arg}'.", Array.Empty<FileChange>(), 2);
          }
       }
 
@@ -65,61 +71,61 @@ internal class Program
 
       // - - -  - - - 
 
-      if (Debugger.IsAttached)
-      {
-         MainViewModel.Current.WorkDir = System.IO.Directory.GetCurrentDirectory();
-
-         //MainViewModel.Current.WorkDir = @"D:\GitWare\Apps\ZeScanner\ZeScanner.Maui9";
-         //MainViewModel.Current.WorkDir = @"D:\GitWare\Apps\UpdateVersionInfo\UpdateVersionInfo";
-         //MainViewModel.Current.WorkDir = @"D:\GitWare\Nugets\LastWords";
-         //MainViewModel.Current.WorkDir = @"D:\GitWare\Nugets\ZPF_Maui_Tools\ZPF_Maui_Tools";
-         MainViewModel.Current.WorkDir = @"D:\GitWare\MadSoft\Sika\";
-      }
-      else
-      {
-         //MainViewModel.Current.WorkDir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly().Location);
-         MainViewModel.Current.WorkDir = System.IO.Directory.GetCurrentDirectory();
-      }
+      MainViewModel.Current.WorkDir = Directory.GetCurrentDirectory();
 
       // - - - scan folder(s) - - - 
 
       // Enumerate all files in the directory ( and subdirectories )
-      if (MainViewModel.Current.Config.Debug) Console.WriteLine($"WorkDir {MainViewModel.Current.WorkDir}");
+      if (MainViewModel.Current.Config.Debug) Console.Error.WriteLine($"WorkDir {MainViewModel.Current.WorkDir}");
 
-      var files = Directory.EnumerateFiles(MainViewModel.Current.WorkDir, "*", (MainViewModel.Current.Config.SubFolders ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly));
-      MainViewModel.Current.GetWorkFiles(files);
+      List<string> scannedFiles;
+      try
+      {
+         scannedFiles = Directory.EnumerateFiles(MainViewModel.Current.WorkDir, "*", MainViewModel.Current.Config.SubFolders ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly).ToList();
+         MainViewModel.Current.GetWorkFiles(scannedFiles);
+      }
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+      {
+         return WriteResult(false, $"Could not scan '{MainViewModel.Current.WorkDir}': {ex.Message}", Array.Empty<FileChange>(), 1);
+      }
+
+      var matchedPaths = MainViewModel.Current.Files.Select(file => file.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+      var invalidCandidates = scannedFiles
+         .Where(path => !path.Contains(@"\obj\", StringComparison.OrdinalIgnoreCase)
+            && !path.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
+            && !matchedPaths.Contains(path)
+            && ((new[] { "AndroidManifest.xml", "Package.appxmanifest", "VersionInfo.cs", "LastUpdate.json", "Info.plist" }
+               .Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+               && !IsFrameworkPlist(path))
+               || IsMalformedProjectFile(path)))
+         .Select(path => new FileChange(path, "unknown", string.Empty, string.Empty, "invalid", "File name indicates a supported format, but its contents are malformed or unsupported."))
+         .ToList();
+      if (invalidCandidates.Count > 0)
+      {
+         return WriteResult(false, "Malformed or unsupported version files were found; no files were changed.", invalidCandidates, 1);
+      }
 
       // - - - search & read ReleaseVersion.cs - - - 
 
-      MainViewModel.Current.Config.HasVersionInfo = MainViewModel.Current.Files.Where(x => x.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo)).Count() == 1;
+      var versionInfoFiles = MainViewModel.Current.Files.Where(x => x.FileProcessor is FileProcessor_VersionInfo).ToList();
+      if (versionInfoFiles.Count > 1)
+      {
+         return WriteResult(false, "Found more than one VersionInfo.cs file.", Array.Empty<FileChange>(), 2);
+      }
+
+      MainViewModel.Current.Config.HasVersionInfo = versionInfoFiles.Count == 1;
 
       if (MainViewModel.Current.Config.HasVersionInfo)
       {
-         var x = MainViewModel.Current.Files.First(file => file.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo));
-
-         MainViewModel.Current.PrevVersion = x.FileProcessor.GetVersion(x.FilePath);
-      }
-      else
-      {
-         // oups ...
-
-         if (MainViewModel.Current.Files.Where(x => x.FileProcessor.GetType() == typeof(FileProcessor_VersionInfo)).Count() > 1)
+         var versionInfoFile = versionInfoFiles[0];
+         var validationError = versionInfoFile.FileProcessor.Validate(versionInfoFile.FilePath);
+         if (!string.IsNullOrEmpty(validationError))
          {
-            ShowHeader();
-            Console.WriteLine("Error: Found more than 1 'VersionInfo.cs'.");
-
-            if (MainViewModel.Current.Config.Debug)
-            {
-               Console.WriteLine();
-
-               foreach (var file in MainViewModel.Current.Files)
-               {
-                  Console.WriteLine(file.FilePath);
-               }
-            }
-
-            Environment.Exit(0);
+            var failure = new FileChange(versionInfoFile.FilePath, versionInfoFile.FileProcessor.Name, string.Empty, string.Empty, "invalid", validationError);
+            return WriteResult(false, "The master version file failed validation.", new[] { failure }, 1);
          }
+
+         MainViewModel.Current.PrevVersion = versionInfoFile.FileProcessor.GetVersion(versionInfoFile.FilePath);
       }
 
       // - - -  - - - 
@@ -131,90 +137,214 @@ internal class Program
          var filePath = Path.Combine(MainViewModel.Current.WorkDir, "VersionInfo.cs");
          MainViewModel.Current.BuildTimeStamp = DateTime.Now;
 
-         x.Update(filePath, new Version());
-
-         ShowHeader();
-         Console.WriteLine($" {filePath}  generated.");
-
-         Environment.Exit(0);
+         var updateResult = x.Update(filePath, new Version());
+         var generated = updateResult.Equals("ok", StringComparison.OrdinalIgnoreCase);
+         return WriteResult(generated, generated ? $"Generated '{filePath}'." : updateResult, new[]
+         {
+            new FileChange(filePath, x.Name, string.Empty, string.Empty, generated ? "updated" : "failed", generated ? null : updateResult)
+         }, generated ? 0 : 1);
       }
 
       // - - -  - - - 
 
-      if (MainViewModel.Current.Files.Count() == 0)
+      if (MainViewModel.Current.Files.Count == 0)
       {
-         ShowHeader();
-         Console.WriteLine("No files found to update.");
-
-         Environment.Exit(1);
+         return WriteResult(false, "No supported version files found.", Array.Empty<FileChange>(), 1);
       }
-
-      // - - -  - - - 
-
-      ShowHeader();
-      Console.WriteLine(MainViewModel.Current.WorkDir + @"\");
-      Console.WriteLine();
-
-      MainViewModel.Current.NewVersion = new Version(MainViewModel.Current.PrevVersion.ToString());
-      if (!MainViewModel.Current.Config.BuildTimeStampOnly)
-      {
-         MainViewModel.Current.IncNewVersion();
-      }
-
-      Environment.SetEnvironmentVariable("PrevVersion", MainViewModel.Current.PrevVersion.ToString());
-      Environment.SetEnvironmentVariable("NewVersion", MainViewModel.Current.NewVersion.ToString());
 
       MainViewModel.Current.BuildTimeStamp = DateTime.Now;
       Environment.SetEnvironmentVariable("BuildDateTime", MainViewModel.Current.BuildTimeStamp.ToString("yyMMdd HHmm"));
       Environment.SetEnvironmentVariable("BuildDate", MainViewModel.Current.BuildTimeStamp.ToString("yyMMdd"));
 
-      // - - - shorten filepaths - - - 
+      Version? masterNewVersion = null;
+      if (MainViewModel.Current.Config.HasVersionInfo)
+      {
+         masterNewVersion = GetNextVersion(MainViewModel.Current.PrevVersion);
+      }
+
+      var plannedChanges = new List<PlannedChange>();
+      var preflightErrors = new List<FileChange>();
 
       foreach (var file in MainViewModel.Current.Files)
       {
-         file.ShortenedFilePath = file.FilePath.Replace(MainViewModel.Current.WorkDir, "").Substring(1);
+         try
+         {
+            var validationError = file.FileProcessor.Validate(file.FilePath);
+            if (!string.IsNullOrEmpty(validationError))
+            {
+               preflightErrors.Add(new FileChange(file.FilePath, file.FileProcessor.Name, string.Empty, string.Empty, "invalid", validationError));
+               continue;
+            }
+
+            var previousVersion = file.FileProcessor.GetVersion(file.FilePath);
+            var nextVersion = masterNewVersion ?? GetNextVersion(previousVersion);
+            Environment.SetEnvironmentVariable("PrevVersion", previousVersion.ToString());
+            Environment.SetEnvironmentVariable("NewVersion", nextVersion.ToString());
+
+            var originalContents = File.ReadAllBytes(file.FilePath);
+            if (!MainViewModel.Current.Config.ScanAndDisplay && !MainViewModel.Current.Config.Simulation)
+            {
+               using (new FileStream(file.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+               {
+               }
+            }
+
+            plannedChanges.Add(new PlannedChange(file, previousVersion, nextVersion, originalContents));
+         }
+         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or FormatException or System.Xml.XmlException or System.Text.Json.JsonException)
+         {
+            preflightErrors.Add(new FileChange(file.FilePath, file.FileProcessor.Name, string.Empty, string.Empty, "invalid", ex.Message));
+         }
       }
 
-      var MaxLength = MainViewModel.Current.Files.Max(x => x.ShortenedFilePath.Length);
-
-      // - - - do it - - - 
-
-      foreach (var file in MainViewModel.Current.Files)
+      if (preflightErrors.Count > 0)
       {
-         var OldVersion = file.FileProcessor.GetVersion(file.FilePath);
+         return WriteResult(false, "Preflight failed; no files were changed.", preflightErrors, 1);
+      }
 
-         if (!MainViewModel.Current.Config.HasVersionInfo)
+      if (MainViewModel.Current.Config.ScanAndDisplay)
+      {
+         var info = plannedChanges.Select(change => new FileChange(
+            change.WorkFile.FilePath,
+            change.WorkFile.FileProcessor.Name,
+            change.PreviousVersion.ToString(),
+            change.PreviousVersion.ToString(),
+            "info")).ToList();
+         return WriteResult(true, "Version scan complete.", info, 0);
+      }
+
+      var isPreview = MainViewModel.Current.Config.Simulation;
+      var attemptedChanges = new List<PlannedChange>();
+      var results = new List<FileChange>();
+
+      if (!isPreview)
+      {
+         try
          {
-            MainViewModel.Current.NewVersion = new Version(OldVersion.ToString());
-
-            if (!MainViewModel.Current.Config.BuildTimeStampOnly)
+            foreach (var change in plannedChanges)
             {
-               MainViewModel.Current.IncNewVersion();
+               attemptedChanges.Add(change);
+               var updateResult = change.WorkFile.FileProcessor.Update(change.WorkFile.FilePath, change.NewVersion);
+               if (!updateResult.Equals("ok", StringComparison.OrdinalIgnoreCase))
+               {
+                  throw new IOException($"{change.WorkFile.FilePath}: {updateResult}");
+               }
             }
          }
-
-         var LastMessage = "ok";
-
-         if (!MainViewModel.Current.Config.Simulation)
+         catch (Exception ex)
          {
-            LastMessage = file.FileProcessor.Update(file.FilePath, MainViewModel.Current.NewVersion);
-         }
+            var rollbackErrors = new List<string>();
+            foreach (var change in attemptedChanges.AsEnumerable().Reverse())
+            {
+               try
+               {
+                  File.WriteAllBytes(change.WorkFile.FilePath, change.OriginalContents);
+               }
+               catch (Exception rollbackException) when (rollbackException is IOException or UnauthorizedAccessException)
+               {
+                  rollbackErrors.Add($"{change.WorkFile.FilePath}: {rollbackException.Message}");
+               }
+            }
 
-         if (LastMessage.ToLower() == "ok")
-         {
-            if (MainViewModel.Current.Config.DisplayFilePath)
+            var message = $"Update failed; attempted files were rolled back. {ex.Message}";
+            if (rollbackErrors.Count > 0)
             {
-               Console.WriteLine($"{file.ShortenedFilePath.PadRight(MaxLength)}  {file.FileProcessor.Name}  {OldVersion} --> {MainViewModel.Current.NewVersion}");
+               message += $" Rollback failures: {string.Join("; ", rollbackErrors)}";
             }
-            else
-            {
-               Console.WriteLine($"{file.FileProcessor.Name}  {OldVersion} --> {MainViewModel.Current.NewVersion}");
-            }
+
+            var failures = plannedChanges.Select(change => new FileChange(
+               change.WorkFile.FilePath,
+               change.WorkFile.FileProcessor.Name,
+               change.PreviousVersion.ToString(),
+               change.NewVersion.ToString(),
+               "failed",
+               message)).ToList();
+            return WriteResult(false, message, failures, 1);
          }
       }
 
-      // - - -  - - - 
-   }
+      foreach (var change in plannedChanges)
+      {
+         var status = isPreview ? "preview" : "updated";
+         results.Add(new FileChange(change.WorkFile.FilePath, change.WorkFile.FileProcessor.Name,
+            change.PreviousVersion.ToString(), change.NewVersion.ToString(), status));
+      }
+
+      var summary = isPreview ? "Preview complete; no files were changed." : "All version files updated.";
+      return WriteResult(true, summary, results, 0);
+    }
+
+    private static bool IsMalformedProjectFile(string filePath)
+    {
+       if (!filePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+       {
+          return false;
+       }
+
+       try
+       {
+          _ = System.Xml.Linq.XDocument.Load(filePath);
+          return false;
+       }
+       catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+       {
+          return true;
+       }
+    }
+
+    private static bool IsFrameworkPlist(string filePath)
+    {
+       if (!Path.GetFileName(filePath).Equals("Info.plist", StringComparison.OrdinalIgnoreCase))
+       {
+          return false;
+       }
+
+       try
+       {
+          return File.ReadAllText(filePath).Contains("<string>FMWK</string>", StringComparison.Ordinal);
+       }
+       catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+       {
+          return false;
+       }
+    }
+
+    private static Version GetNextVersion(Version currentVersion)
+    {
+       var nextVersion = new Version(currentVersion.ToString());
+       if (!MainViewModel.Current.Config.BuildTimeStampOnly)
+       {
+          MainViewModel.Current.NewVersion = nextVersion;
+          MainViewModel.Current.IncNewVersion();
+          nextVersion = MainViewModel.Current.NewVersion;
+       }
+
+       return nextVersion;
+    }
+
+    private static int WriteResult(bool success, string message, IReadOnlyList<FileChange> files, int exitCode)
+    {
+       if (MainViewModel.Current.Config.JsonOutput)
+       {
+          Console.WriteLine(JsonSerializer.Serialize(new CommandResult(success, message, files), new JsonSerializerOptions(JsonSerializerDefaults.Web)
+          {
+             WriteIndented = true,
+             DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+          }));
+       }
+       else
+       {
+          ShowHeader();
+          Console.WriteLine(message);
+          foreach (var file in files)
+          {
+             var errorText = file.Error == null ? string.Empty : $"  ERROR: {file.Error}";
+             Console.WriteLine($"{file.File}  {file.Processor}  {file.PreviousVersion} --> {file.NewVersion}  [{file.Status}]{errorText}");
+          }
+       }
+
+       return exitCode;
+    }
 
    // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
 

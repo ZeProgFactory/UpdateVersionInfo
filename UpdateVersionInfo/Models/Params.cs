@@ -38,9 +38,11 @@ public class Params
    public bool ShowHelp { get; set; } = true;
 
 
-   [ParamAttributes.Help(true, "-sim", "Apply no changes")]
+   [ParamAttributes.Help(true, "-sim", "Preview changes without writing files (alias: --dry-run)")]
    public bool Simulation { get; set; } = false;
 
+   [ParamAttributes.Help(true, "--json", "Emit machine-readable JSON output")]
+   public bool JsonOutput { get; set; }
 
    [ParamAttributes.Help(false, "-debug", "Shows debug information")]
    public bool Debug { get; set; } = false;

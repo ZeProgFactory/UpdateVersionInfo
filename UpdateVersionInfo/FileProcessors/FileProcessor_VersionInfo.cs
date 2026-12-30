@@ -25,23 +25,22 @@ public class FileProcessor_VersionInfo : IFileProcessor
 
    public Version GetVersion(string filePath)
    {
-      string text = System.IO.File.ReadAllText(filePath);
-      text = text.Trim(new char[] { '\r', '\n' });
-      var lines = text.Split(new char[] { '\n' });
+      var versionLine = File.ReadLines(filePath)
+         .Select(line => line.Trim())
+         .FirstOrDefault(line => line.StartsWith("//#", StringComparison.Ordinal));
 
-      if (lines.Length > 3)
+      if (versionLine == null)
       {
-         if (lines[1].Contains("https:"))
-         {
-            return new Version(lines[2].Trim().Substring(4));
-         }
-         else
-         {
-            return new Version(lines[1].Trim().Substring(4));
-         };
-      };
+         throw new InvalidDataException("VersionInfo.cs has no //# version marker.");
+      }
 
-      return new Version();
+      var versionText = versionLine.Substring(3).Trim();
+      if (!System.Version.TryParse(versionText, out var parsedVersion))
+      {
+         throw new InvalidDataException($"VersionInfo.cs contains an invalid version '{versionText}'.");
+      }
+
+      return parsedVersion;
    }
 
    public string Update(string filePath, Version newVersion)

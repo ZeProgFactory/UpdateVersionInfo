@@ -19,30 +19,27 @@ public class FileProcessor_Nuget : IFileProcessor
 
    public bool Check(string filePath)
    {
-      bool IsOk = true;
-
-      IsOk = IsOk && (filePath.ToLower().EndsWith(@".csproj"));
-      IsOk = IsOk && SubCheck(filePath);
-
-      return IsOk;
+      return filePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains(@"\obj\", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains(@"\bin\", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
+         && SubCheck(filePath);
    }
    private bool SubCheck(string filePath)
    {
       try
       {
-         var text = File.ReadAllText(filePath);
-
-         return text.Contains("<IsPackable>True</IsPackable>") || text.Contains("<Version>");
+         var document = XDocument.Load(filePath);
+         return document.Root?.Name.LocalName == "Project"
+            && (document.Descendants().Any(element => element.Name.LocalName == "IsPackable" && bool.TryParse(element.Value, out var packable) && packable)
+               || FindVersionElement(document) != null
+               || document.Descendants().Any(element => element.Name.LocalName == "PackageVersion"));
       }
-      catch (System.Xml.XmlException)
+      catch (Exception ex) when (ex is IOException or System.Xml.XmlException or UnauthorizedAccessException)
       {
+         return false;
       }
-      catch (Exception ex)
-      {
-         Console.WriteLine($"FileProcessor_Nuget.Check {filePath} {ex.Message}");
-      }
-
-      return false;
    }
 
    // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
@@ -50,36 +47,28 @@ public class FileProcessor_Nuget : IFileProcessor
    public Version GetVersion(string filePath)
    {
       XDocument doc = XDocument.Load(filePath);
+      var versionElement = FindVersionElement(doc);
 
-      if (doc.Root?.Name.LocalName == "Project")
+      if (versionElement == null)
       {
-         {
-            var n = doc.XPathSelectElement("Project/PropertyGroup/AssemblyVersion");
-            if (n != null)
-            {
-               return new Version(n.Value);
-            }
-         }
-
-         {
-            var n = doc.XPathSelectElement("Project/PropertyGroup/FileVersion");
-            if (n != null)
-            {
-               return new Version(n.Value);
-            }
-         }
-
-         {
-            var n = doc.XPathSelectElement("Project/PropertyGroup/Version");
-            if (n != null)
-            {
-               return new Version(n.Value);
-            }
-         }
-
+         return new Version();
       }
 
-      return new Version();
+      return new Version(versionElement.Value.Trim());
+   }
+
+   private static XElement? FindVersionElement(XDocument document)
+   {
+      foreach (var name in new[] { "AssemblyVersion", "FileVersion", "Version" })
+      {
+         var element = document.Descendants().FirstOrDefault(candidate => candidate.Name.LocalName == name);
+         if (element != null)
+         {
+            return element;
+         }
+      }
+
+      return null;
    }
 
    // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
@@ -90,53 +79,31 @@ public class FileProcessor_Nuget : IFileProcessor
 
       if (doc.Root?.Name.LocalName == "Project")
       {
-         var rootElement = doc.XPathSelectElement("Project/PropertyGroup");
-
-         if (rootElement == null)
+         var propertyGroup = doc.Descendants().FirstOrDefault(element => element.Name.LocalName == "PropertyGroup");
+         if (propertyGroup == null)
          {
-            return "";
+            propertyGroup = new XElement(doc.Root.Name.Namespace + "PropertyGroup");
+            doc.Root.Add(propertyGroup);
          }
 
+         foreach (var name in new[] { "AssemblyVersion", "FileVersion", "Version" })
          {
-            var n = doc.XPathSelectElement("Project/PropertyGroup/AssemblyVersion");
-
-            if (n == null)
+            var element = doc.Descendants().FirstOrDefault(candidate => candidate.Name.LocalName == name);
+            if (element == null)
             {
-               rootElement.Add(new XElement("AssemblyVersion", newVersion.ToString()));
+               propertyGroup.Add(new XElement(propertyGroup.Name.Namespace + name, newVersion.ToString()));
             }
             else
             {
-               n.Value = newVersion.ToString();
-            }
-         }
-
-         {
-            var n = doc.XPathSelectElement("Project/PropertyGroup/FileVersion");
-
-            if (n == null)
-            {
-               rootElement.Add(new XElement("FileVersion", newVersion.ToString()));
-            }
-            else
-            {
-               n.Value = newVersion.ToString();
-            }
-         }
-
-         {
-            var n = doc.XPathSelectElement("Project/PropertyGroup/Version");
-
-            if (n == null)
-            {
-               rootElement.Add(new XElement("Version", newVersion.ToString()));
-            }
-            else
-            {
-               n.Value = newVersion.ToString();
+               element.Value = newVersion.ToString();
             }
          }
 
          doc.Save(filePath);
+      }
+      else
+      {
+         return "The XML root element is not Project.";
       }
 
       return "ok";

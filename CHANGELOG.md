@@ -1,19 +1,12 @@
-# Road map
-- [ ] Icon SolExplorer menu entry
-- [ ] IconFactory: bugfix: about
-- [ ] IconFactory: move to: Tools/IconFactory
-- [ ] ProjectTool dlg
-- [ ] ?TOF?
-- [ ] ?François?
+# Changelog
 
-# Change log
+## 2.1.110
 
-These are the changes to each version that has been released
-on the official Visual Studio extension gallery.
+- Added preflight validation for supported version files and clearer errors for malformed manifests and project files.
+- Added safe preview mode (`-sim` / `--dry-run`), preflight-before-write behavior, and rollback attempts when an update fails.
+- Added JSON output (`--json`) and documented process exit codes for CI use.
+- Packaged the CLI as the cross-platform .NET tool `UpdateVersionInfo.Tool` and refreshed the command-line documentation.
 
-## 0.2
-- [x] IconFactory
+## 2.1.108
 
-## 0.1
-- [x] Initial release
-- [x] Compare two files from solution explorer
+- Renamed the .NET 11 CLI project from `UpdateVersionInfoMaui` to `UpdateVersionInfo`.

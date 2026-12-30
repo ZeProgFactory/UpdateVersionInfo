@@ -18,13 +18,20 @@ public class FileProcessor_LastUpdate : IFileProcessor
 
    public bool Check(string filePath)
    {
-      bool IsOk = true;
+      if (!filePath.EndsWith("lastupdate.json", StringComparison.OrdinalIgnoreCase))
+      {
+         return false;
+      }
 
-      IsOk = IsOk 
-         && filePath.ToLower().EndsWith(@"\lastupdate.json")
-         || filePath.ToLower().EndsWith(@"/lastupdate.json");
-
-      return IsOk;
+      try
+      {
+         var details = JsonSerializer.Deserialize<ReleaseDetails>(File.ReadAllText(filePath));
+         return details?.ReleaseVersion != null;
+      }
+      catch (JsonException)
+      {
+         return false;
+      }
    }
 
    public Version GetVersion(string filePath)

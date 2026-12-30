@@ -13,14 +13,12 @@ public class FileProcessor_iOS : IFileProcessor
 
    public bool Check(string filePath)
    {
-      bool IsOk = true;
-
-      IsOk = IsOk && (filePath.ToLower().EndsWith("info.plist"));
-      IsOk = IsOk && (!filePath.ToLower().Contains(@"\obj\"));
-      IsOk = IsOk && (!filePath.ToLower().Contains(@"/obj/"));
-      IsOk = IsOk && SubCheck(filePath);
-
-      return IsOk;
+      return filePath.EndsWith("info.plist", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains(@"\obj\", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains(@"\bin\", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
+         && SubCheck(filePath);
    }
 
    private bool SubCheck(string filePath)
@@ -31,7 +29,7 @@ public class FileProcessor_iOS : IFileProcessor
          XDocument doc = XDocument.Load(filePath);
          var rootElement = doc.Root as XElement;
 
-         if (rootElement != null && rootElement.Name == "plist")
+         if (rootElement?.Name.LocalName == "plist")
          {
             if (doc.ToString().Contains("<string>FMWK</string>"))
             {
@@ -39,20 +37,16 @@ public class FileProcessor_iOS : IFileProcessor
                return false;
             };
 
-            if (doc.ToString().Contains("LSRequiresIPhoneOS"))
-            {
-               return true;
-            };
-
-            return false;
+            return GetPlistString(doc, "CFBundleVersion") != null
+               || GetPlistString(doc, "CFBundleShortVersionString") != null;
          };
       }
       catch (System.Xml.XmlException)
       {
       }
-      catch (Exception ex)
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
       {
-         Console.WriteLine($"FileProcessor_Droid.Check {filePath} {ex.Message}");
+         return false;
       };
 
       return false;
@@ -62,104 +56,71 @@ public class FileProcessor_iOS : IFileProcessor
 
    public Version GetVersion(string filePath)
    {
-      XDocument doc = XDocument.Load(filePath);
-      if (doc.DocumentType?.Name == "plist")
+      var document = XDocument.Load(filePath);
+      if (document.Root?.Name.LocalName != "plist")
       {
-         if (doc.ToString().Contains("<string>FMWK</string>"))
-         {
-            // Do nothing it's a lib
-         }
-         else if (doc.ToString().Contains("<key>CFBundleVersion</key>")
-            || doc.ToString().Contains("<key>CFBundleShortVersionString</key>")
-            )
-         {
-            /*
-            <key>CFBundleVersion</key>
-            <string>1.0.1.1</string>
-            <key>CFBundleShortVersionString</key>
-            <string>1.0.1</string>
-             */
-
-            var versionString = GetPlistString(doc, "CFBundleVersion")
-               ?? GetPlistString(doc, "CFBundleShortVersionString");
-
-            if (versionString != null)
-            {
-               return new Version(versionString);
-            }
-         }
+         throw new InvalidDataException("The XML root element is not plist.");
       }
 
-            return new Version();
-         }
-
-         private static string? GetPlistString(XDocument doc, string key)
-         {
-            return doc.XPathSelectElement($"plist/dict/key[.='{key}']/following-sibling::*[1]")?.Value;
-         }
-
-         // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
-
-      public string Update(string filePath, Version newVersion)
+      var versionString = GetPlistString(document, "CFBundleVersion")
+         ?? GetPlistString(document, "CFBundleShortVersionString");
+      if (string.IsNullOrWhiteSpace(versionString))
       {
-         try
-      {
-         XDocument doc = XDocument.Load(filePath);
-
-         if (doc.DocumentType?.Name == "plist")
-         {
-            if (doc.ToString().Contains("<string>FMWK</string>"))
-            {
-               // Do nothing it's a lib
-               return "";
-            };
-
-            /*
-            <key>CFBundleVersion</key>
-            <string>1.0.1.1</string>
-            <key>CFBundleShortVersionString</key>
-            <string>1.0.1</string>
-             */
-
-            // https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion
-            // https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring
-
-            if (doc.ToString().Contains("<key>CFBundleVersion</key>")
-               || doc.ToString().Contains("<key>CFBundleShortVersionString</key>")
-               )
-            {
-
-               var OldVersion = GetVersion(filePath);
-               var text = doc.ToString();
-
-               text = text.Replace($"<string>{OldVersion}</string>", $"<string>{newVersion.ToString()}</string>");
-               text = text.Replace($"<string>{OldVersion.Major}.{OldVersion.Minor}.{OldVersion.Build}</string>", $"<string>{newVersion.Major}.{newVersion.Minor}.{newVersion.Build}</string>");
-
-               System.IO.File.WriteAllText(filePath, text);
-               return "ok";
-            }
-            else
-            {
-               var rootElement = doc.XPathSelectElement("plist/dict");
-
-               if (rootElement != null)
-               {
-                  rootElement.Add(new XElement("key", "CFBundleVersion"));
-                  rootElement.Add(new XElement("string", newVersion.ToString()));
-
-                  rootElement.Add(new XElement("key", "CFBundleShortVersionString"));
-                  rootElement.Add(new XElement("string", $"{newVersion.Major}.{newVersion.Minor}.{newVersion.Build}"));
-               }
-            }
-         }
-
-         doc.Save(filePath);
+         throw new InvalidDataException("The plist has no CFBundleVersion or CFBundleShortVersionString.");
       }
-      catch (Exception ex)
-      {
-         return $"{filePath} {ex.Message}";
-      };
 
+      return new Version(versionString.Trim());
+   }
+
+   private static XElement? GetPlistDictionary(XDocument document)
+   {
+      return document.Root?.Elements().FirstOrDefault(element => element.Name.LocalName == "dict");
+   }
+
+   private static string? GetPlistString(XDocument document, string key)
+   {
+      var dictionary = GetPlistDictionary(document);
+      var keyElement = dictionary?.Elements().FirstOrDefault(element => element.Name.LocalName == "key" && element.Value == key);
+      return keyElement?.ElementsAfterSelf().FirstOrDefault()?.Value;
+   }
+
+   private static void SetPlistString(XElement dictionary, string key, string value)
+   {
+      var keyElement = dictionary.Elements().FirstOrDefault(element => element.Name.LocalName == "key" && element.Value == key);
+      var valueElement = keyElement?.ElementsAfterSelf().FirstOrDefault();
+      if (valueElement == null)
+      {
+         dictionary.Add(new XElement(dictionary.Name.Namespace + "key", key));
+         dictionary.Add(new XElement(dictionary.Name.Namespace + "string", value));
+      }
+      else
+      {
+         valueElement.Value = value;
+      }
+   }
+
+   public string Update(string filePath, Version newVersion)
+   {
+      var document = XDocument.Load(filePath);
+      if (document.Root?.Name.LocalName != "plist")
+      {
+         return "The XML root element is not plist.";
+      }
+
+      if (document.ToString().Contains("<string>FMWK</string>", StringComparison.Ordinal))
+      {
+         return "Framework plist files are not updated.";
+      }
+
+      var dictionary = GetPlistDictionary(document);
+      if (dictionary == null)
+      {
+         return "The plist has no dict element.";
+      }
+
+      SetPlistString(dictionary, "CFBundleVersion", newVersion.ToString());
+      SetPlistString(dictionary, "CFBundleShortVersionString", $"{newVersion.Major}.{newVersion.Minor}.{newVersion.Build}");
+      document.Save(filePath);
       return "ok";
    }
 

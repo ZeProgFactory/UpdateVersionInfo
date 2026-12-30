@@ -12,14 +12,10 @@ public class FileProcessor_Droid : IFileProcessor
 
    public bool Check(string filePath)
    {
-      bool IsOk = true;
-
-      IsOk = IsOk && (filePath.ToLower().EndsWith("androidmanifest.xml"));
-      IsOk = IsOk && (!filePath.ToLower().Contains(@"\obj\"));
-      IsOk = IsOk && (!filePath.ToLower().Contains(@"/obj/"));
-      IsOk = IsOk && SubCheck(filePath);
-
-      return IsOk;
+      return filePath.EndsWith("androidmanifest.xml", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains(@"\obj\", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
+         && SubCheck(filePath);
    }
 
    private bool SubCheck(string filePath)
@@ -34,9 +30,9 @@ public class FileProcessor_Droid : IFileProcessor
       catch (System.Xml.XmlException)
       {
       }
-      catch (Exception ex)
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
       {
-         Console.WriteLine($"FileProcessor_Droid.Check {filePath} {ex.Message}");
+         return false;
       };
 
       return false;
@@ -46,85 +42,34 @@ public class FileProcessor_Droid : IFileProcessor
 
    public Version GetVersion(string filePath)
    {
-      var version = "";
-
-      try
+      const string androidNamespace = "http://schemas.android.com/apk/res/android";
+      var document = XDocument.Load(filePath);
+      var rootElement = document.Root;
+      if (rootElement?.Name.LocalName != "manifest")
       {
-         const string androidNS = "http://schemas.android.com/apk/res/android";
-         XName versionCodeAttributeName = XName.Get("version", androidNS);
-         XName versionNameAttributeName = XName.Get("versionName", androidNS);
-         XDocument doc = XDocument.Load(filePath);
-
-         var x = doc.Root?.Attribute(versionNameAttributeName);
-
-         if (x == null)
-         {
-            version = "versionName AttributeName not found";
-            return new Version();
-         }
-         else
-         {
-            version = (x == null ? "versionName AttributeName not found" : x.Value);
-         };
+         throw new InvalidDataException("The XML root element is not manifest.");
       }
-      catch (Exception ex)
-      {
-         Console.WriteLine($"FileProcessor_Droid.GetVersion {filePath} {ex.Message}");
 
-         version = ex.Message;
-         return new Version();
-      };
-
-      return new Version(version);
+      var versionName = rootElement.Attribute(XName.Get("versionName", androidNamespace))
+         ?? throw new InvalidDataException("Android manifest is missing android:versionName.");
+      return new Version(versionName.Value);
    }
 
    // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
 
    public string Update(string filePath, Version newVersion)
    {
-      try
+      const string androidNamespace = "http://schemas.android.com/apk/res/android";
+      var document = XDocument.Load(filePath);
+      var rootElement = document.Root;
+      if (rootElement?.Name.LocalName != "manifest")
       {
-         const string androidNS = "http://schemas.android.com/apk/res/android";
-         XName versionCodeAttributeName = XName.Get("versionCode", androidNS);
-         XName versionNameAttributeName = XName.Get("versionName", androidNS);
-         XDocument doc = XDocument.Load(filePath);
-         var rootElement = doc.Root ?? throw new InvalidDataException("The Android manifest has no root element.");
-
-         //if (MainViewModel.Current.AutoVersion)
-         //{
-         //   string b = doc.Root.Attribute(versionCodeAttributeName).Value;
-         //   string v1 = doc.Root.Attribute(versionNameAttributeName).Value;
-
-         //   var v = v1.Split(new char[] { '.' });
-
-         //   string v2 = "";
-
-         //   if (string.IsNullOrEmpty(MainViewModel.Current.sAutoVersionV2))
-         //   {
-         //      v2 = v[0] + "." + v[1] + "." + (v.Count() < 3 ? "0" : v[2]) + "." + (int.Parse((v.Count() < 4 ? "0" : v[3])) + 1).ToString();
-         //   }
-         //   else
-         //   {
-         //      v2 = MainViewModel.Current.sAutoVersionV2;
-         //   };
-
-         //   doc.Root.SetAttributeValue(versionCodeAttributeName, b);
-         //   doc.Root.SetAttributeValue(versionNameAttributeName, v2);
-         //}
-         //else
-         {
-            rootElement.SetAttributeValue(versionCodeAttributeName, newVersion.Build);
-            rootElement.SetAttributeValue(versionNameAttributeName, newVersion.ToString());
-         };
-
-         doc.Save(filePath);
+         return "The XML root element is not manifest.";
       }
-      catch (Exception ex)
-      {
-         Console.WriteLine($"FileProcessor_Droid.Update {filePath} {ex.Message}");
-         return "ko";
-      };
 
+      rootElement.SetAttributeValue(XName.Get("versionCode", androidNamespace), newVersion.Build);
+      rootElement.SetAttributeValue(XName.Get("versionName", androidNamespace), newVersion.ToString());
+      document.Save(filePath);
       return "ok";
    }
 

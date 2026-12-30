@@ -12,14 +12,10 @@ public class FileProcessor_UAP : IFileProcessor
 
    public bool Check(string filePath)
    {
-      bool IsOk = true;
-
-      IsOk = IsOk && (filePath.ToLower().EndsWith("package.appxmanifest"));
-      IsOk = IsOk && (!filePath.ToLower().Contains(@"\obj\"));
-      IsOk = IsOk && (!filePath.ToLower().Contains(@"/obj/"));
-      IsOk = IsOk && SubCheck(filePath);
-
-      return IsOk;
+      return filePath.EndsWith("package.appxmanifest", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains(@"\obj\", StringComparison.OrdinalIgnoreCase)
+         && !filePath.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
+         && SubCheck(filePath);
    }
 
    private bool SubCheck(string filePath)
@@ -33,9 +29,9 @@ public class FileProcessor_UAP : IFileProcessor
       catch (System.Xml.XmlException)
       {
       }
-      catch (Exception ex)
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
       {
-         Console.WriteLine($"FileProcessor_UAP.Check {filePath} {ex.Message}");
+         return false;
       };
 
       return false;
@@ -45,29 +41,18 @@ public class FileProcessor_UAP : IFileProcessor
 
    public Version GetVersion(string filePath)
    {
-      var version = "";
-
-      try
+      var document = XDocument.Load(filePath);
+      var rootElement = document.Root;
+      if (rootElement?.Name.LocalName != "Package")
       {
-         XDocument doc = XDocument.Load(filePath);
-         var rootElement = doc.Root;
-         var identity = rootElement?.Elements().FirstOrDefault(element => element.Name.LocalName == "Identity");
-         var versionAttribute = identity?.Attribute("Version");
-         if (rootElement?.Name.LocalName == "Package" && versionAttribute != null)
-         {
-            var v = new System.Version(versionAttribute.Value);
-            version = $"{v.Major}.{v.Minor}.{v.Build}";
-         };
+         throw new InvalidDataException("The XML root element is not Package.");
       }
-      catch (Exception ex)
-      {
-         Console.WriteLine($"FileProcessor_UAP.GetVersion {filePath} {ex.Message}");
 
-         version = ex.Message;
-         return new Version();
-      };
-
-      return new Version(version);
+      var identity = rootElement.Elements().FirstOrDefault(element => element.Name.LocalName == "Identity");
+      var versionAttribute = identity?.Attribute("Version")
+         ?? throw new InvalidDataException("Package manifest Identity is missing its Version attribute.");
+      var version = new System.Version(versionAttribute.Value);
+      return new Version($"{version.Major}.{version.Minor}.{version.Build}");
    }
 
    // - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -  - -
@@ -79,12 +64,17 @@ public class FileProcessor_UAP : IFileProcessor
       var identity = rootElement?.Elements().FirstOrDefault(element => element.Name.LocalName == "Identity");
       var versionAttribute = identity?.Attribute("Version");
 
-      if (rootElement?.Name.LocalName == "Package")
+      if (rootElement?.Name.LocalName != "Package")
       {
-         if (versionAttribute == null)
-         {
-            return "The package manifest Identity element has no Version attribute.";
-         }
+         return "The XML root element is not Package.";
+      }
+
+      if (versionAttribute == null)
+      {
+         return "The package manifest Identity element has no Version attribute.";
+      }
+
+      {
 
          //if (MainViewModel.Current.AutoVersion)
          //{

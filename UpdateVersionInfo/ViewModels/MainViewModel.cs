@@ -6,7 +6,7 @@ namespace UpdateVersionInfo;
 
 public class MainViewModel
 {
-   public String UpdateVersionInfoVersion { get; } = $"{VersionInfo.Current.sVersion} alpha (Maui) - {VersionInfo.Current.LongBuildOn}";
+   public String UpdateVersionInfoVersion { get; } = $"{VersionInfo.Current.sVersion} alpha - {VersionInfo.Current.LongBuildOn}";
 
    // - - -  - - - 
 

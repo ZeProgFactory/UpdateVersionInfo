@@ -1,18 +1,23 @@
-### Installed product versions
-- Visual Studio: [example 2015 Professional]
-- This extension: [example 1.1.21]
+## Environment
 
-### Description
-Replace this text with a short description
+- UpdateVersionInfo version:
+- .NET runtime (`dotnet --info`):
+- Operating system and architecture:
 
-### Steps to recreate
-1. Replace this
-2. text with 
-3. the steps
-4. to recreate
+## Description
 
-### Current behavior
-Explain what it's doing and why it's wrong
+Describe the problem or requested change.
 
-### Expected behavior
-Explain what it should be doing after it's fixed.
+## Reproduction steps
+
+1. Working directory and fixture/file format:
+2. Command used (for example, `updateversioninfo --json --dry-run -s`):
+3. Observed result and exit code:
+
+## Expected behavior
+
+Describe the result you expected.
+
+## Additional context
+
+Include relevant, sanitized console output or a minimal sample file. Remove credentials, private URLs, and sensitive project data before posting.
